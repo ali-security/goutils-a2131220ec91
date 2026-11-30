@@ -1,0 +1,64 @@
+name: seal-build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOPROXY: https://proxy.golang.org,direct
+      GOFLAGS: -mod=mod
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.23.x
+          cache: false
+      - name: Build module zip helper
+        run: |
+          mkdir -p "$RUNNER_TEMP/helper"
+          cd "$RUNNER_TEMP/helper"
+          cat > main.go <<'GOEOF'
+          package main
+
+          import (
+              "fmt"
+              "os"
+
+              "golang.org/x/mod/module"
+              "golang.org/x/mod/zip"
+          )
+
+          func main() {
+              dir, modPath, version, out := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
+              f, err := os.Create(out)
+              if err != nil {
+                  panic(err)
+              }
+              defer f.Close()
+              if err := zip.CreateFromDir(f, module.Version{Path: modPath, Version: version}, dir); err != nil {
+                  fmt.Fprintln(os.Stderr, err)
+                  os.Exit(1)
+              }
+          }
+          GOEOF
+          go mod init sealhelper
+          go get golang.org/x/mod@v0.24.0
+          go build -o "$RUNNER_TEMP/mkzip" .
+      - name: Pack module zip
+        run: |
+          rm -rf "$RUNNER_TEMP/zipsrc"
+          cp -a src "$RUNNER_TEMP/zipsrc"
+          rm -rf "$RUNNER_TEMP/zipsrc/.git" "$RUNNER_TEMP/zipsrc/.github"
+          mkdir -p dist
+          "$RUNNER_TEMP/mkzip" "$RUNNER_TEMP/zipsrc" github.com/Masterminds/goutils v1.1.0 "$GITHUB_WORKSPACE/dist/v1.1.0.zip"
+          unzip -l dist/v1.1.0.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v1.1.0.zip
+          path: dist/v1.1.0.zip
+          if-no-files-found: error
